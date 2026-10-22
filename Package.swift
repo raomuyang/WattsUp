@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "WattsUpCore", targets: ["WattsUpCore"]),
         .executable(name: "wattsup-daemon", targets: ["WattsUpDaemon"]),
+        .executable(name: "WattsUp", targets: ["WattsUpApp"]),
     ],
     targets: [
         // Shared library: models, parser, storage
@@ -19,6 +20,12 @@ let package = Package(
             name: "WattsUpDaemon",
             dependencies: ["WattsUpCore"],
             path: "Sources/WattsUpDaemon"
+        ),
+        // Menu bar app (SwiftUI)
+        .executableTarget(
+            name: "WattsUpApp",
+            dependencies: ["WattsUpCore"],
+            path: "Sources/WattsUpApp"
         ),
     ]
 )
