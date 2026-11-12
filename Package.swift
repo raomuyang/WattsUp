@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "WattsUpCore", targets: ["WattsUpCore"]),
         .executable(name: "wattsup-daemon", targets: ["WattsUpDaemon"]),
         .executable(name: "WattsUp", targets: ["WattsUpApp"]),
+        .executable(name: "WattsUpWidget", targets: ["WattsUpWidget"]),
     ],
     targets: [
         // Shared library: models, parser, storage
@@ -26,6 +27,12 @@ let package = Package(
             name: "WattsUpApp",
             dependencies: ["WattsUpCore"],
             path: "Sources/WattsUpApp"
+        ),
+        // WidgetKit extension
+        .executableTarget(
+            name: "WattsUpWidget",
+            dependencies: ["WattsUpCore"],
+            path: "Sources/WattsUpWidget"
         ),
     ]
 )
