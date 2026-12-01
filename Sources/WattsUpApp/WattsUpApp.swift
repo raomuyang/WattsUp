@@ -1,198 +1,171 @@
-import SwiftUI
 import AppKit
-import Combine
+import Observation
+import SwiftUI
 import WattsUpCore
 
 @main
-struct WattsUpApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-
-    var body: some Scene {
-        // No windows — pure menu bar app
-        Settings {
-            EmptyView()
+enum WattsUpApp {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let args = CommandLine.arguments
+        if args.count == 3, args[1] == "--export-screenshots" {
+            do {
+                try DemoScreenshots.export(to: URL(fileURLWithPath: args[2], isDirectory: true))
+            } catch {
+                fputs("WattsUp: \(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
+            return
         }
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 
-// MARK: - App Delegate
-
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    let data = DataService()
-    private let statusBarController = StatusBarController()
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
+    private let controller = DashboardController()
+    private let item = NSStatusBar.system.statusItem(withLength: 81)
+    private let popover = NSPopover()
+    private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Hide from Dock, show only in menu bar
-        NSApplication.shared.setActivationPolicy(.accessory)
-
-        // Wire up and start
-        statusBarController.configure(data: data)
-        data.start()
-    }
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        false  // Keep running even with no windows
-    }
-}
-
-// MARK: - Status Bar Controller
-
-@MainActor
-final class StatusBarController {
-    private var data: DataService?
-    private var statusItem: NSStatusItem?
-    private var popover: NSPopover?
-    private var cancellables = Set<AnyCancellable>()
-
-    func configure(data: DataService) {
-        self.data = data
-        setupStatusItem()
-        setupPopover()
-        observeData()
-    }
-
-    // MARK: - Setup
-
-    private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem = item
-
         guard let button = item.button else { return }
-        updateButton(button, powerW: 0, connected: false)
-
-        button.action = #selector(togglePopover(_:))
         button.target = self
+        button.action = #selector(togglePopover)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+
+        let hosting = NSHostingController(rootView: rootView())
+        hosting.sizingOptions = []
+        popover.contentViewController = hosting
+        popover.contentSize = WattsUpRootView.popoverSize
+        popover.behavior = .transient
+        popover.animates = false
+        popover.delegate = self
+        updateButton()
+        controller.start()
     }
 
-    private func setupPopover() {
-        guard let data = data else { return }
-
-        let pop = NSPopover()
-        pop.contentSize = NSSize(width: 420, height: 440)
-        pop.behavior = .transient
-        pop.animates = true
-
-        let hostingController = NSHostingController(rootView:
-            MonitorView().environmentObject(data)
-        )
-        pop.contentViewController = hostingController
-        popover = pop
-
-        // Close popover when it loses key focus (click outside, switch apps)
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let self, let pop = self.popover,
-                  let popWindow = pop.contentViewController?.view.window,
-                  note.object as? NSWindow === popWindow else { return }
-            pop.performClose(nil)
-        }
+    private func rootView(standalone: Bool = false) -> WattsUpRootView {
+        let actions = DashboardActions(refresh: { [weak self] in self?.controller.refresh(force: true) },
+            expand: { [weak self] in self?.expand() }, quit: { NSApp.terminate(nil) },
+            audit: { [weak self] in await self?.controller.auditStorage() },
+            manage: { [weak self] action, argument in self?.controller.perform(action, value: argument) },
+            reveal: { [weak self] in
+                guard let url = self?.controller.store.dataDir else { return }
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            })
+        return WattsUpRootView(dashboard: controller.dashboard, live: controller.panelLive,
+                              settings: controller.settings, actions: actions, standalone: standalone)
     }
 
-    private func observeData() {
-        guard let data = data else { return }
-
-        data.$currentPowerW
-            .combineLatest(data.$isConnected)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] powerW, connected in
-                guard let self, let button = self.statusItem?.button else { return }
-                self.updateButton(button, powerW: powerW, connected: connected)
-            }
-            .store(in: &cancellables)
+    func popoverWillShow(_ notification: Notification) { controller.visible = true }
+    func popoverDidClose(_ notification: Notification) { controller.visible = window?.isVisible == true }
+    func windowWillClose(_ notification: Notification) {
+        window = nil
+        controller.visible = popover.isShown
     }
 
-    // MARK: - Actions
-
-    @objc private func togglePopover(_ sender: AnyObject?) {
-        guard let button = statusItem?.button else { return }
-
-        if let event = NSApp.currentEvent, event.type == .rightMouseUp {
-            showContextMenu(button)
+    @objc private func togglePopover() {
+        guard let button = item.button else { return }
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            let words = controller.settings.words
+            let menu = NSMenu()
+            let settings = NSMenuItem(title: words("Settings", "设置"), action: #selector(openSettings), keyEquivalent: ",")
+            settings.target = self
+            menu.addItem(settings)
+            let quit = NSMenuItem(title: words("Quit WattsUp", "退出 WattsUp"), action: #selector(quitApp), keyEquivalent: "q")
+            quit.target = self
+            menu.addItem(quit)
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+        } else if popover.isShown {
+            popover.performClose(nil)
         } else {
-            guard let popover else { return }
-            if popover.isShown {
-                popover.performClose(sender)
-            } else {
-                popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-                popover.contentViewController?.view.window?.makeKey()
-            }
+            showPopover()
         }
-    }
-
-    private func showContextMenu(_ button: NSStatusBarButton) {
-        let menu = NSMenu()
-
-        let powerText = data?.isConnected == true ?
-            String(format: "%.1f W", data?.currentPowerW ?? 0) : "Disconnected"
-        menu.addItem(NSMenuItem(title: "Power: \(powerText)", action: nil, keyEquivalent: ""))
-        menu.addItem(.separator())
-
-        let settingsItem = NSMenuItem(title: "Settings...", action: #selector(openSettings), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
-        menu.addItem(.separator())
-
-        let quitItem = NSMenuItem(title: "Quit WattsUp", action: #selector(quitApp), keyEquivalent: "q")
-        quitItem.target = self
-        menu.addItem(quitItem)
-
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }
 
     @objc private func openSettings() {
-        guard let button = statusItem?.button, let popover else { return }
-        if !popover.isShown {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            NotificationCenter.default.post(name: .showSettings, object: nil)
-        }
+        controller.dashboard.settingsOpen = true
+        if window?.isVisible == true { window?.makeKeyAndOrderFront(nil) }
+        else { showPopover() }
     }
 
-    @objc private func quitApp() {
-        NSApplication.shared.terminate(nil)
+    @objc private func quitApp() { NSApp.terminate(nil) }
+
+    private func showPopover() {
+        guard let button = item.button, !popover.isShown else { return }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
     }
 
-    // MARK: - Button appearance
-
-    private func updateButton(_ button: NSStatusBarButton, powerW: Double, connected: Bool) {
-        let title: String
-        let icon: String
-
-        if connected {
-            icon = "bolt.fill"
-            title = String(format: "%.1fW", powerW)
+    private func expand() {
+        if let window {
+            window.makeKeyAndOrderFront(nil)
         } else {
-            icon = "bolt.slash"
-            title = ""
+            let screen = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 650),
+                                  styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                  backing: .buffered, defer: false)
+            screen.title = "WattsUp"
+            screen.contentMinSize = NSSize(width: 680, height: 520)
+            let host = NSHostingController(rootView: rootView(standalone: true))
+            host.sizingOptions = []
+            screen.contentViewController = host
+            screen.isReleasedWhenClosed = false
+            screen.delegate = self
+            screen.center()
+            window = screen
+            screen.makeKeyAndOrderFront(nil)
         }
-
-        let attributedTitle = NSMutableAttributedString()
-
-        let iconAttachment = NSTextAttachment()
-        if let iconImage = NSImage(systemSymbolName: icon, accessibilityDescription: nil) {
-            iconImage.size = NSSize(width: 10, height: 10)
-            iconAttachment.image = iconImage
-        }
-        attributedTitle.append(NSAttributedString(attachment: iconAttachment))
-
-        if !title.isEmpty {
-            attributedTitle.append(NSAttributedString(string: " \(title)"))
-        }
-
-        button.attributedTitle = attributedTitle
+        controller.visible = true
+        popover.performClose(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
-}
 
-// MARK: - Notification names
+    func windowDidMiniaturize(_ notification: Notification) { controller.visible = popover.isShown }
+    func windowDidDeminiaturize(_ notification: Notification) { controller.visible = true }
 
-extension Notification.Name {
-    static let showSettings = Notification.Name("showSettings")
+    private func updateButton() {
+        withObservationTracking {
+            guard let button = item.button else { return }
+            let live = controller.live
+            let settings = controller.settings
+            let value = live.last.map { settings.displayPower($0.totalW) }
+            let tint: NSColor = !live.isFresh ? .systemGray : (value ?? 0) < 5 ? .systemGreen :
+                (value ?? 0) < 15 ? .systemOrange : .systemRed
+            button.attributedTitle = NSAttributedString(
+                string: live.isFresh ? String(format: "%.1f W", value ?? 0) : "— W",
+                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)]
+            )
+            button.imagePosition = .imageLeading
+            switch settings.menu {
+            case .figure:
+                button.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)
+            case .status:
+                button.image = NSImage(size: NSSize(width: 9, height: 12), flipped: false) { _ in
+                    tint.setFill()
+                    NSBezierPath(ovalIn: NSRect(x: 1, y: 3, width: 6, height: 6)).fill()
+                    return true
+                }
+            case .sparkline:
+                let values = live.isFresh ? live.points.map { settings.displayPower($0.totalW) } : []
+                let top = max(values.max() ?? 0, 1)
+                button.image = NSImage(size: NSSize(width: 17, height: 12), flipped: false) { _ in
+                    tint.setFill()
+                    for index in 0..<6 {
+                        let h = values.indices.contains(index) ? 2 + 9 * values[index] / top : 2
+                        NSBezierPath(roundedRect: NSRect(x: Double(index) * 2.8, y: 0, width: 2, height: h),
+                                     xRadius: 0.6, yRadius: 0.6).fill()
+                    }
+                    return true
+                }
+            }
+            button.toolTip = settings.basis == .soc ? settings.words("WattsUp · SoC telemetry", "WattsUp · SoC 芯片遥测")
+                 : settings.words("WattsUp · Wall estimate", "WattsUp · 整机插座估算")
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.updateButton() }
+        }
+    }
 }

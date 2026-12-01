@@ -3,16 +3,14 @@
 set -euo pipefail
 
 APP_NAME="WattsUp"
-VERSION="0.1.0"
+VERSION="2.0.0"
 BUNDLE_ID="com.wattsup.app"
-DAEMON_ID="com.wattsup.daemon"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="$PROJECT_DIR/.build/release"
 PACKAGE_DIR="$PROJECT_DIR/.build/package"
 DMG_PATH="$PROJECT_DIR/.build/$APP_NAME-$VERSION.dmg"
-PKG_PATH="$PROJECT_DIR/.build/$APP_NAME-$VERSION-Installer.pkg"
 
 echo "=== Cleaning package directory ==="
 rm -rf "$PACKAGE_DIR"
@@ -68,83 +66,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "=== Creating daemon installer script ==="
-cat > "$APP_BUNDLE/Contents/Resources/install-daemon.sh" <<'INSTALLER'
-#!/bin/bash
-# Install WattsUp daemon
-set -euo pipefail
-
-DAEMON_BIN="$1"
-DAEMON_PLIST="/Library/LaunchDaemons/com.wattsup.daemon.plist"
-DATA_DIR="/Library/Application Support/WattsUp"
-
-echo "Installing WattsUp daemon..."
-
-# Copy daemon binary
-cp "$DAEMON_BIN" /usr/local/bin/wattsup-daemon
-chmod 755 /usr/local/bin/wattsup-daemon
-
-# Create data directory
-mkdir -p "$DATA_DIR"
-chmod 755 "$DATA_DIR"
-
-# Create launchd plist
-cat > "$DAEMON_PLIST" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.wattsup.daemon</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/usr/local/bin/wattsup-daemon</string>
-        <string>--interval</string>
-        <string>5</string>
-        <string>--data-dir</string>
-        <string>/Library/Application Support/WattsUp</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>StandardOutPath</key>
-    <string>$DATA_DIR/daemon.log</string>
-    <key>StandardErrorPath</key>
-    <string>$DATA_DIR/daemon.err.log</string>
-</dict>
-</plist>
-PLIST
-
-chmod 644 "$DAEMON_PLIST"
-
-# Load the daemon
-launchctl load "$DAEMON_PLIST"
-
-echo "WattsUp daemon installed and started."
-echo "Auto-start enabled at login."
-INSTALLER
-
-chmod +x "$APP_BUNDLE/Contents/Resources/install-daemon.sh"
-
-# Create uninstall script
-cat > "$APP_BUNDLE/Contents/Resources/uninstall-daemon.sh" <<'UNINSTALLER'
-#!/bin/bash
-# Uninstall WattsUp daemon
-echo "Uninstalling WattsUp daemon..."
-
-# Stop and unload daemon
-sudo launchctl unload /Library/LaunchDaemons/com.wattsup.daemon.plist 2>/dev/null || true
-sudo killall wattsup-daemon 2>/dev/null || true
-
-# Remove files
-sudo rm -f /usr/local/bin/wattsup-daemon
-sudo rm -f /Library/LaunchDaemons/com.wattsup.daemon.plist
-
-echo "WattsUp daemon uninstalled."
-UNINSTALLER
-
-chmod +x "$APP_BUNDLE/Contents/Resources/uninstall-daemon.sh"
+cp "$SCRIPT_DIR/manage-daemon.sh" "$APP_BUNDLE/Contents/Resources/manage-daemon.sh"
+codesign --force --sign - "$APP_BUNDLE"
 
 echo "=== Creating DMG (drag-and-drop) ==="
 rm -f "$DMG_PATH"

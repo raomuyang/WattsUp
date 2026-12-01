@@ -1,116 +1,49 @@
-# WattsUp 安装指南
+# WattsUp 安装与排障
 
-## 快速安装
+WattsUp 支持 macOS 14 及以上的 Apple Silicon Mac。采集器需要管理员授权，界面由当前用户运行。
 
-### 1. 打开 DMG
+## 从 DMG 安装或升级
+
+1. 打开 `WattsUp-2.0.0.dmg`，将 WattsUp 拖入 Applications。
+2. 启动 WattsUp，点击菜单栏中的功率读数。
+3. 点击右上角齿轮，在「守护采集器」中选择「安装」或「更新」，按系统提示授权。
+4. 底栏显示「正在采集」后，实时读数和图表会陆续更新。原有逐日采样兼容 v2。
+
+以下命令从源码构建并打包。
+
 ```bash
-open .build/WattsUp-0.1.0.dmg
+./build.sh
+./scripts/package.sh
 ```
 
-### 2. 拖拽安装
-将 **WattsUp.app** 拖到 **Applications** 文件夹
+如果通过终端安装系统采集器，运行 `./scripts/setup-daemon.sh`。脚本会先编译，再请求管理员授权。安装后采集器通过 launchd 在开机时启动。
 
-### 3. 启动应用
-从 Applications 或 Launchpad 启动 **WattsUp**
+## 设置
 
-### 4. 安装 Daemon（可选）
-首次启动后：
-1. 点击菜单栏的闪电图标
-2. 点击右上角的齿轮图标 ⚙️
-3. 在 **Daemon** 部分，点击 **Install Daemon**
-4. 输入管理员密码确认
+- 「数据与缓存」按原始采样、守护日志、聚合缓存和元数据列出用量，可重建当前用户的缓存。
+- 「计量与显示」可设本地电价、货币、平台基础功耗、菜单栏样式和界面语言。
+- 「守护采集器」可启停、更新或卸载服务，持久保存保留天数和峰值阈值，并经授权截断日志。
+- 「SoC 芯片遥测」依据可用硬件功耗域，「整机插座估算」加入平台基线和电源效率。两种口径都只对有效采样覆盖的时段积分。
 
-Daemon 会在后台运行，收集功耗数据。安装后会默认开机自启。
+原始采样和系统日志位于 `/Library/Application Support/WattsUp`。更改保留天数后，采集器将按文件日期清理过期采样。
 
-## 功能说明
+## 排障
 
-### 菜单栏
-- **实时功率**：显示当前 SoC 功耗（瓦特）
-- **Overview Tab**：当前功率、组件分解、能耗汇总
-- **Detail Tab**：历史趋势图（1h/24h/7d/30d）
+- 底栏持续显示「等待新采样」时，确认采集器已加载，并查看系统服务与错误日志。
 
-### Settings 配置
-- **Time Range**：选择显示时间范围
-- **Data Retention**：设置数据保留天数（1-365）
-- **Daemon Management**：
-  - 查看 daemon 状态（Running/Stopped/Not Installed）
-  - 手动启停 daemon
-  - 切换开机自启
-  - 卸载 daemon
-- **Clear Data**：清空所有历史数据
+  ```bash
+  launchctl print system/com.wattsup.daemon
+  tail -n 30 '/Library/Application Support/WattsUp/daemon.err.log'
+  ```
 
-### 桌面小组件
-安装 app 后，可以添加桌面小组件：
-1. 右键点击桌面 → 编辑小组件
-2. 找到 **WattsUp**
-3. 拖到桌面（支持 small 和 medium 尺寸）
+- 更新后首次显示长时间范围需要生成聚合缓存。完成后各范围从已计算的快照读取。
+- 从源码直接启动的裸可执行文件可以读历史。要从菜单执行系统采集器的管理员操作，请使用打包后的 WattsUp。
+- SwiftPM 包含 WidgetKit 小组件目标。DMG 提供菜单栏应用和采集器，小组件需嵌入签名后的 WidgetKit 宿主。
 
 ## 卸载
 
-### 方法 1：从 App 内卸载
-1. 打开 WattsUp
-2. 进入 Settings
-3. 点击 **Uninstall Daemon**
+先在 WattsUp 设置中卸载守护采集器，再把应用移入废纸篓。卸载会保留已有采样。也可从源码目录运行以下命令。
 
-### 方法 2：手动卸载
 ```bash
-# 停止 daemon
-sudo launchctl unload /Library/LaunchDaemons/com.wattsup.daemon.plist
-sudo killall wattsup-daemon
-
-# 删除文件
-sudo rm -f /usr/local/bin/wattsup-daemon
-sudo rm -f /Library/LaunchDaemons/com.wattsup.daemon.plist
-
-# 删除 App
-rm -rf /Applications/WattsUp.app
-
-# 可选：删除数据
-sudo rm -rf "/Library/Application Support/WattsUp"
+sudo ./scripts/manage-daemon.sh uninstall
 ```
-
-## 故障排除
-
-### App 无法启动
-- 确保 macOS 版本 >= 14.0
-- 确保是 Apple Silicon（M1/M2/M3/M4）
-- 检查是否从 DMG 正确拖拽到 Applications
-
-### Daemon 无法安装
-- 确保有管理员权限
-- 检查 `/usr/local/bin/` 是否可写
-- 查看控制台日志：`log show --predicate 'process == "wattsup-daemon"'`
-
-### 没有数据显示
-- 确认 daemon 正在运行（Settings 中查看状态）
-- 等待几秒钟让 daemon 收集数据
-- 检查数据目录：`/Library/Application Support/WattsUp/samples/`
-
-### 小组件找不到
-- 重启 Widget 服务：`killall WidgetKit`
-- 确保 App 已启动至少一次
-- 重新添加小组件
-
-## 技术细节
-
-### 数据来源
-使用 macOS 内置的 `powermetrics` 工具读取 Apple Silicon 传感器：
-- CPU Power：总 CPU 功耗
-- GPU Power：图形处理器功耗
-- ANE Power：神经网络引擎功耗
-- DRAM Power：内存功耗（部分机型）
-
-### 存储位置
-- App：`/Applications/WattsUp.app`
-- Daemon：`/usr/local/bin/wattsup-daemon`
-- 数据：`/Library/Application Support/WattsUp/samples/`
-- 配置：`/Library/LaunchDaemons/com.wattsup.daemon.plist`
-
-### 性能影响
-- CPU：< 3%（采样时）
-- 内存：~25MB（App + Daemon）
-- 存储：~1MB/天（5秒间隔）
-
----
-
-**享受监控你的 Apple Silicon 功耗吧！⚡**

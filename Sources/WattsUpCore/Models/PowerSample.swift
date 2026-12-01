@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Single power sample from one powermetrics interval
 
-public struct PowerSample: Codable, Identifiable {
+public struct PowerSample: Codable, Identifiable, Sendable {
     public var id: Date { timestamp }
     public let timestamp: Date
 
@@ -18,8 +18,10 @@ public struct PowerSample: Codable, Identifiable {
     // DRAM power (milliwatts)
     public var dramPowerMW: Double?
 
-    // Total package power if reported directly (milliwatts)
+    // Historical JSON key for the CPU domain total (milliwatts)
     public var packagePowerMW: Double?
+
+    public var combinedPowerMW: Double?
 
     // Any additional power domains discovered by parser (milliwatts)
     public var extraPower: [String: Double]
@@ -31,7 +33,8 @@ public struct PowerSample: Codable, Identifiable {
         anePowerMW: Double? = nil,
         dramPowerMW: Double? = nil,
         packagePowerMW: Double? = nil,
-        extraPower: [String: Double] = [:]
+        extraPower: [String: Double] = [:],
+        combinedPowerMW: Double? = nil
     ) {
         self.timestamp = timestamp
         self.cpuClusters = cpuClusters
@@ -40,40 +43,34 @@ public struct PowerSample: Codable, Identifiable {
         self.dramPowerMW = dramPowerMW
         self.packagePowerMW = packagePowerMW
         self.extraPower = extraPower
+        self.combinedPowerMW = combinedPowerMW
     }
 
-    // MARK: - Computed
+    public var resolvedCPUPowerMW: Double {
+        if let packagePowerMW { return packagePowerMW }
+        // Older collectors misfiled hyphenated clusters under extraPower.
+        var clusters = extraPower.filter { PowerParser.isCPUCluster($0.key) }
+        clusters.merge(cpuClusters) { _, current in current }
+        return PowerParser.cpuBreakdown(clusters)
+    }
 
-    /// Sum of all known power domains (mW)
+    public var resolvedOtherPowerMW: Double {
+        extraPower.reduce(0) { sum, domain in
+            sum + (PowerParser.isIndependent(domain.key, hasCPUTotal: packagePowerMW != nil) ? domain.value : 0)
+        }
+    }
+
     public var totalSoCPowerMW: Double {
-        let cpuClusterTotal = cpuClusters.values.reduce(0, +)
-        let gpu = gpuPowerMW ?? 0
-        let ane = anePowerMW ?? 0
-        let dram = dramPowerMW ?? 0
-        let extraTotal = extraPower.values.reduce(0, +)
-
-        // If we have per-cluster CPU data, sum everything
-        if cpuClusterTotal > 0 {
-            return cpuClusterTotal + gpu + ane + dram + extraTotal
-        }
-
-        // On M4, per-cluster data is unavailable. "CPU Power" (packagePowerMW)
-        // is the total CPU, so add GPU + ANE + DRAM on top.
-        if let pkg = packagePowerMW {
-            return pkg + gpu + ane + dram + extraTotal
-        }
-
-        // Fallback: just sum what we have
-        return gpu + ane + dram + extraTotal
+        resolvedCPUPowerMW + (gpuPowerMW ?? 0) + (anePowerMW ?? 0)
+            + (dramPowerMW ?? 0) + resolvedOtherPowerMW
     }
 
-    /// Total SoC power in watts
-    public var totalSoCPowerW: Double { totalSoCPowerMW / 1000.0 }
+    public var totalSoCPowerW: Double { totalSoCPowerMW / 1000 }
 }
 
 // MARK: - Aggregated energy summary
 
-public struct EnergySummary: Codable, Equatable {
+public struct EnergySummary: Codable, Equatable, Sendable {
     public let periodStart: Date
     public let periodEnd: Date
     public let sampleCount: Int
@@ -114,19 +111,26 @@ public struct EnergySummary: Codable, Equatable {
     }
 }
 
-// MARK: - Codable helpers
-
 extension PowerSample {
-    public static let jsonEncoder: JSONEncoder = {
-        let e = JSONEncoder()
-        e.dateEncodingStrategy = .iso8601
-        e.outputFormatting = [.sortedKeys]
-        return e
-    }()
+    public static var jsonEncoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(date))
+        }
+        return encoder
+    }
 
-    public static let jsonDecoder: JSONDecoder = {
-        let d = JSONDecoder()
-        d.dateDecodingStrategy = .iso8601
-        return d
-    }()
+    public static var jsonDecoder: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let value = try container.decode(String.self)
+            if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value) {
+                return date
+            }
+            return try Date.ISO8601FormatStyle().parse(value)
+        }
+        return decoder
+    }
 }
