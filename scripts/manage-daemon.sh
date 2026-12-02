@@ -79,6 +79,7 @@ case "$action" in
         stop
         temp=$(mktemp /usr/local/bin/.wattsup.XXXXXX)
         install -o root -g wheel -m 755 "$source_binary" "$temp"
+        /usr/bin/xattr -d com.apple.quarantine "$temp" 2>/dev/null || true
         mv -fh "$temp" "$binary"
         temp=$(mktemp /Library/LaunchDaemons/.wattsup.XXXXXX)
         cat > "$temp" <<PLIST

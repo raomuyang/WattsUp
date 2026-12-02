@@ -6,7 +6,7 @@ import WattsUpCore
 
 @MainActor
 enum DemoScreenshots {
-    static func export(to directory: URL) throws {
+    static func export(to directory: URL, language: String = "en") throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let now = try Date.ISO8601FormatStyle().parse("2026-10-22T21:20:00Z")
@@ -16,6 +16,7 @@ enum DemoScreenshots {
         let dashboard = DashboardState()
         dashboard.telemetry = telemetry
         let settings = SettingsState(demo: true)
+        settings.language = language
         let live = LivePowerState()
         live.points = Array(samples.suffix(6))
         live.isFresh = true

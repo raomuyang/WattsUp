@@ -129,6 +129,8 @@ private struct DashboardContent: View {
                     Text(words("No samples in this range", "此时间范围暂无采样")).font(.headline)
                     Text(words("Check the collector in Settings or select another range.", "在设置中检查采集状态，或选择其他时间范围。"))
                         .font(.caption).foregroundStyle(.secondary)
+                    Button(words("Open Settings", "打开设置")) { dashboard.settingsOpen = true }
+                        .controlSize(.small).padding(.top, 2)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 54).dashboardCard(theme)
             }

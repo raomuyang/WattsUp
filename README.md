@@ -1,98 +1,134 @@
 # WattsUp
 
-WattsUp is a native macOS menu bar power monitor for Apple Silicon. It shows live watts, component power, energy and estimated electricity cost using local `powermetrics` telemetry.
+[English](README.md) · [简体中文](README_ZH.md)
+
+WattsUp is a native macOS menu bar power monitor for Apple Silicon Macs. It reads local `powermetrics` hardware telemetry to track live wattage, component power breakdown, cumulative energy, and estimated electricity cost—completely offline.
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue)
 ![Apple Silicon](https://img.shields.io/badge/Apple-Silicon-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-## Screenshots
+---
 
-<p align="center">
-  <img src="docs/images/overview.png" width="380" alt="WattsUp Overview with power, energy, cost and coverage, plus a stacked hardware chart" />
-  <img src="docs/images/detail.png" width="380" alt="WattsUp Detail with the waveform, selected wattage, sample extrema and weekly heatmap" />
-</p>
+## Quick Start
 
-<details>
-<summary>Ledger, storage settings and light mode</summary>
+**Requirements:** Apple Silicon Mac (M1 / M2 / M3 / M4 series), macOS 14 (Sonoma) or later.
 
-<p align="center">
-  <img src="docs/images/ledger.png" width="380" alt="WattsUp Ledger with the monthly energy-cost projection and peak events" />
-  <img src="docs/images/settings.png" width="380" alt="WattsUp Settings with storage breakdown, display preferences and collector controls" />
-</p>
+1. **Install the app:** Download the latest `.dmg` from [Releases](../../releases), open it, and drag **WattsUp.app** into **Applications**.
+2. **First launch (unsigned app):** WattsUp is currently ad-hoc signed and not notarized by Apple. If macOS Gatekeeper blocks the first launch, right-click **WattsUp.app** and choose **Open** (or go to **System Settings → Privacy & Security → Open Anyway**), or run:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/WattsUp.app
+   ```
+3. **Enable the collector:** Click WattsUp in the menu bar, open **Settings** (gear icon), and click **Install** under **Collector**. After entering your administrator password once, wait a few seconds for the green **Collecting telemetry** indicator to appear.
 
-<p align="center">
-  <img src="docs/images/overview-light.png" width="380" alt="WattsUp Overview in light mode" />
-</p>
-</details>
-
-Screenshots are rendered from the shipping views with deterministic demo telemetry.
-
-## Dashboard
-
-- **Overview** shows the measured range average and peak, energy, estimated cost and monitoring coverage. Switch the stacked chart between power, energy and cost, or group the breakdown by time of day.
-- **Detail** shows an interactive waveform, true sample minimum and maximum, a time-weighted average, and a weekday-by-hour heatmap from the latest 28 calendar days.
-- **Ledger** lists high-power events with their duration, peak, dominant hardware domain and recorded energy. It estimates the month-end bill from the last seven days and exports daily totals as CSV or Markdown.
-- **Settings** shows raw samples, collector logs, rollups and metadata. It supports cache rebuild, privileged log truncation and collector controls. Changes to retention and event thresholds persist in the collector configuration.
-- The menu bar can show watts with a bolt, a load indicator or a six-sample sparkline. The dashboard supports English, Simplified Chinese and the system color scheme. The header can open a resizable dashboard window.
-
-## Install or upgrade
-
-Requires Apple Silicon and macOS 14 or later. Administrator authorization is required to install the launchd collector.
-
-1. Open the DMG and drag **WattsUp.app** to Applications.
-2. Launch WattsUp. Open the gear menu and use **Install** or **Update** under **Collector**.
-3. Wait for the green collecting indicator. Existing daily samples are read automatically.
-
-[简体中文安装与排障指南](INSTALL.md) · [GitHub releases](../../releases)
-
-Build from source with the following commands.
+### Build from Source
 
 ```bash
 ./build.sh
 ./scripts/package.sh
 ```
 
-Pull request builds also upload an unsigned (ad-hoc signed, non-notarized) test DMG artifact (`WattsUp-pr-<num>-unsigned.dmg`) along with its `.sha256` checksum on GitHub Actions. If macOS Gatekeeper blocks the first launch of an unsigned test build, right-click **WattsUp.app** and choose **Open**, or run:
+For command-line collector setup and troubleshooting, see [INSTALL.md](INSTALL.md).
 
-```bash
-xattr -dr com.apple.quarantine /Applications/WattsUp.app
-```
+---
 
-For a command-line collector installation, use `./scripts/setup-daemon.sh`. The script builds the collector and then requests authorization to install it. The packaged app also exposes start, stop and uninstall controls. Uninstalling the collector preserves recorded samples.
+## Features & Screenshots
 
-The SwiftPM project includes the small and medium WidgetKit views and provider. The DMG packages the menu bar app and collector. The widget target can be embedded in a signed WidgetKit host during development.
+### Overview (Dark & Light Mode)
 
-## Measurement and storage
+Track average and peak power, cumulative energy (Wh / kWh), estimated electricity cost, and monitoring coverage across **Today**, **7 days**, **30 days**, or **All**. Switch the stacked bar chart between **Power**, **Energy**, and **Cost**, or group usage by **Hardware** domain (CPU / GPU / ANE / DRAM) vs. **By time** of day. Supports system Dark/Light appearance and opens into a resizable standalone window on demand.
 
-- **SoC telemetry** sums CPU, GPU, ANE, DRAM and other independent domains when the sampler reports them. CPU totals already include their constituent clusters. SoC power is the sum of available rail estimates from `powermetrics`.
-- **Wall estimate** uses `(SoC watts + platform baseline) / 0.88`. Settings can adjust the platform baseline. Displays, peripherals and efficiency under load can affect real outlet power. Supported laptops can show a separate live battery discharge reading.
-- Energy uses time-weighted trapezoidal integration. Intervals longer than **max(30 seconds, five sample periods)** add zero energy. Coverage reflects monitored time. Cost uses your rate per kWh. The forecast extrapolates recorded usage on sampled days during the prior week.
-- Daily JSONL and collector logs stay under `/Library/Application Support/WattsUp`. The collector retains 30 calendar days by default and checks both logs against a 2 MiB threshold. The app keeps a rebuildable `rollups_v2.json` under the user's Caches directory.
-- The collector runs one continuous sampler, preferring machine-readable plist reports with a text fallback. The widget reads a compact versioned summary when fresh. The app reads history off the main thread and retains prepared snapshots across page switches. When both dashboard windows are closed, only the menu bar's short-tail reads continue after startup.
-- WattsUp has no telemetry upload. Ledger exports include dates, energy, electricity cost and monitoring time.
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/overview.png" width="380" alt="WattsUp Overview in dark mode" />
+      <br /><sub>Overview — Dark Mode</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/overview-light.png" width="380" alt="WattsUp Overview in light mode" />
+      <br /><sub>Overview — Light Mode</sub>
+    </td>
+  </tr>
+</table>
 
-The platform baseline is a WattsUp estimate selected from Apple's model identifiers. [MacBook Air](https://support.apple.com/en-sa/102869) · [MacBook Pro](https://support.apple.com/en-us/108052) · [Mac Studio](https://support.apple.com/en-sg/102231)
+### Detail & Electricity Ledger
 
-## Verify and regenerate screenshots
+- **Detail:** Inspect an interactive power waveform (with hover crosshair, true sample minimum/peak, time-weighted average, and per-domain filtering) alongside a **28-day weekday × hour heatmap** to spot recurring load patterns.
+- **Ledger:** Review **High-power events** (duration, peak wattage, dominant hardware domain, and recorded energy), check your **month-to-date cost** and **month-end projection** (extrapolated from monitored days in the past 7 days), and export daily totals as **CSV** or **Markdown**.
 
-```bash
-# Xcode 16 or newer
-swift test
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/detail.png" width="380" alt="WattsUp Detail waveform and 28-day heatmap" />
+      <br /><sub>Detail — Power Waveform & 28-Day Heatmap</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/ledger.png" width="380" alt="WattsUp Ledger monthly cost projection and high-power events" />
+      <br /><sub>Ledger — Monthly Projection & High-Power Events</sub>
+    </td>
+  </tr>
+</table>
 
-./build.sh
-for script in build.sh scripts/*.sh; do bash -n "$script" || exit; done
-.build/release/WattsUp --export-screenshots docs/images
-```
+### Settings & Menu Bar Modes
 
-If the selected standalone Command Line Tools ship `Testing.framework` separately, pass its framework directory to SwiftPM.
+<table>
+  <tr>
+    <td align="center" width="48%">
+      <img src="docs/images/settings.png" width="360" alt="WattsUp Settings pane" />
+    </td>
+    <td valign="top" width="52%">
+      <ul>
+        <li><strong>Data &amp; cache:</strong> Visual breakdown of raw samples, collector logs, rollup cache, and config files, with one-click cache rebuild and Finder shortcut.</li>
+        <li><strong>Menu bar styles (3 modes):</strong> Choose between <strong>Watts</strong> (bolt icon + live wattage), <strong>Status dot</strong> (color-coded by load), or <strong>Sparkline</strong> (6-sample mini bar chart).</li>
+        <li><strong>Electricity &amp; calibration:</strong> Configure currency, rate per kWh, platform baseline wattage, and interface language (System / English / 简体中文).</li>
+        <li><strong>Collector lifecycle:</strong> Set sample retention (7–365 days, default 30) and peak event threshold, truncate logs, or start, stop, update, and uninstall the background service directly from the UI.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
-```bash
-dev_frameworks="$(xcode-select -p)/Library/Developer/Frameworks"
-swift test --disable-xctest -Xswiftc -F -Xswiftc "$dev_frameworks"
-```
+---
 
-Set `WATTSUP_PROFILE_DATA` to the collector's data directory to include the optional historical-cache benchmark. It reads the selected history and stores benchmark cache files under the local build directory.
+## How It Works & Accuracy
+
+WattsUp supports two measurement modes, switchable anytime in the dashboard:
+
+### 1. SoC Telemetry (Default — Direct Measurement)
+- A lightweight background daemon (`wattsup-daemon`) runs macOS's native `/usr/bin/powermetrics` in a single continuous `plist` stream (with automatic text fallback), reading Apple Silicon chip power domains: **CPU**, **GPU**, **ANE**, and **DRAM** (where reported by hardware). CPU totals already encompass their performance and efficiency clusters without double-counting.
+- Cumulative energy (`Wh`) is computed via **time-weighted trapezoidal integration** using real sample timestamps.
+- **No phantom sleep energy:** Whenever your Mac sleeps or sampling pauses for longer than `max(30s, 5 × sampling interval)`, that gap contributes **0 Wh** and is transparently counted in **Coverage** and gap count.
+
+### 2. Wall Estimate (Optional — Calibrated Reference)
+- Converts chip telemetry into estimated wall-outlet draw using:
+  ```text
+  Wall Power = (SoC Power + Platform Baseline) / 0.88
+  ```
+  where `0.88` models typical power supply efficiency and `Platform Baseline` defaults to an Apple Silicon model estimate (adjustable from `0–30 W` in **Settings** if you want to calibrate against a physical power meter).
+- **Accuracy boundaries:** Software telemetry cannot observe external monitors, Thunderbolt/USB peripherals, or display brightness variations. Treat **Wall Estimate** as a calibrated approximation rather than a replacement for a physical smart plug.
+- **Laptop battery discharge:** On supported MacBooks running on battery, WattsUp independently reads live battery discharge wattage via macOS `IOKit` (`AppleSmartBattery`) and displays it in the header tooltip.
+
+---
+
+## Privacy & Security
+
+- **100% local & offline:** WattsUp makes **zero network requests**, requires no account, and sends no analytics or telemetry anywhere.
+- **Transparent local storage:**
+  - Daily JSONL samples, collector config, and logs: `/Library/Application Support/WattsUp`
+  - Rebuildable rollup cache: `~/Library/Caches/com.wattsup.app`
+- **Why administrator privileges are required:**
+  - macOS restricts `/usr/bin/powermetrics` hardware energy counters to `root`.
+  - `wattsup-daemon` is intentionally minimal: it only runs `powermetrics`, appends daily JSONL samples, prunes files older than your retention window, and automatically truncates logs that exceed **2 MiB**. It opens no network sockets and never accesses personal user files.
+  - The installer enforces `root:wheel` ownership and non-writable permissions on `/usr/local/bin/wattsup-daemon` and its data directory, refusing symlinks.
+- **Open-source & easy to uninstall:**
+  - Fully auditable under the [MIT License](LICENSE).
+  - Uninstall the collector anytime in **Settings → Collector → Uninstall** (historical samples are preserved by default), then move **WattsUp.app** to Trash.
+  - To completely wipe all stored data and caches as well:
+    ```bash
+    sudo rm -rf "/Library/Application Support/WattsUp"
+    rm -rf "$HOME/Library/Caches/com.wattsup.app"
+    ```
+
+---
 
 ## License
 

@@ -9,9 +9,11 @@ enum WattsUpApp {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let args = CommandLine.arguments
-        if args.count == 3, args[1] == "--export-screenshots" {
+        if let index = args.firstIndex(of: "--export-screenshots"), index + 1 < args.count {
+            let directory = URL(fileURLWithPath: args[index + 1], isDirectory: true)
+            let language = args.firstIndex(of: "--lang").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "en"
             do {
-                try DemoScreenshots.export(to: URL(fileURLWithPath: args[2], isDirectory: true))
+                try DemoScreenshots.export(to: directory, language: language)
             } catch {
                 fputs("WattsUp: \(error.localizedDescription)\n", stderr)
                 exit(1)
