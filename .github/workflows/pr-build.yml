@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build-and-package:
     name: Build, Test & Package (macOS arm64)
-    runs-on: macos-15
+    runs-on: macos-26
 
     steps:
       - name: Checkout repository
