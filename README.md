@@ -53,6 +53,12 @@ Build from source with the following commands.
 ./scripts/package.sh
 ```
 
+Pull request builds also upload an unsigned (ad-hoc signed, non-notarized) test DMG artifact (`WattsUp-pr-<num>-unsigned.dmg`) along with its `.sha256` checksum on GitHub Actions. If macOS Gatekeeper blocks the first launch of an unsigned test build, right-click **WattsUp.app** and choose **Open**, or run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/WattsUp.app
+```
+
 For a command-line collector installation, use `./scripts/setup-daemon.sh`. The script builds the collector and then requests authorization to install it. The packaged app also exposes start, stop and uninstall controls. Uninstalling the collector preserves recorded samples.
 
 The SwiftPM project includes the small and medium WidgetKit views and provider. The DMG packages the menu bar app and collector. The widget target can be embedded in a signed WidgetKit host during development.

@@ -16,6 +16,12 @@ WattsUp 支持 macOS 14 及以上的 Apple Silicon Mac。采集器需要管理�
 ./scripts/package.sh
 ```
 
+若使用 PR 自动构建产物中的未签名测试包（如 `WattsUp-pr-<num>-unsigned.dmg`，仅做本地 ad-hoc 签名、未经 Apple 公证），首次打开如遇 macOS 门禁拦截，可右键点击 **WattsUp.app** 选择「打开」，或在终端执行：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/WattsUp.app
+```
+
 如果通过终端安装系统采集器，运行 `./scripts/setup-daemon.sh`。脚本会先编译，再请求管理员授权。安装后采集器通过 launchd 在开机时启动。
 
 ## 设置

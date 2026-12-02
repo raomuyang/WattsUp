@@ -1,0 +1,133 @@
+name: PR Build & Test Package
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-package:
+    name: Build, Test & Package (macOS arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Print toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+          uname -m
+
+      - name: Check shell script syntax
+        run: bash -n build.sh scripts/*.sh
+
+      - name: Run Swift tests
+        run: swift test
+
+      - name: Build release binaries
+        run: ./build.sh
+
+      - name: Package unsigned macOS test DMG
+        id: package
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMIT_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ARTIFACT_DIR=".build/artifacts"
+          rm -rf "$ARTIFACT_DIR"
+          mkdir -p "$ARTIFACT_DIR"
+
+          if [[ "$EVENT_NAME" == "pull_request" && -n "${PR_NUMBER:-}" ]]; then
+            DMG_NAME="WattsUp-pr-${PR_NUMBER}-unsigned.dmg"
+            ARTIFACT_NAME="wattsup-macos-pr-${PR_NUMBER}-unsigned"
+            BUILD_SOURCE="PR #${PR_NUMBER}"
+          else
+            DMG_NAME="WattsUp-test-unsigned.dmg"
+            ARTIFACT_NAME="wattsup-macos-test-unsigned"
+            BUILD_SOURCE="${EVENT_NAME} (${REF_NAME})"
+          fi
+
+          DMG_PATH="${ARTIFACT_DIR}/${DMG_NAME}"
+          ./scripts/package.sh --unsigned --output "$DMG_PATH"
+          hdiutil verify "$DMG_PATH"
+
+          (
+            cd "$ARTIFACT_DIR"
+            shasum -a 256 "$DMG_NAME" > "${DMG_NAME}.sha256"
+            shasum -a 256 -c "${DMG_NAME}.sha256"
+          )
+
+          SHA256="$(awk '{print $1}' "${DMG_PATH}.sha256")"
+          SIZE_HUMAN="$(du -h "$DMG_PATH" | awk '{print $1}')"
+          SIZE_BYTES="$(stat -f %z "$DMG_PATH")"
+
+          cat > "${ARTIFACT_DIR}/BUILD-INFO.txt" <<EOF
+          WattsUp Unsigned macOS Test Build
+          =================================
+          Artifact:  ${DMG_NAME}
+          Source:    ${BUILD_SOURCE}
+          Commit:    ${COMMIT_SHA}
+          Arch:      $(uname -m)
+          Signing:   ad-hoc signed (unsigned / not Developer ID signed or notarized)
+          Size:      ${SIZE_HUMAN} (${SIZE_BYTES} bytes)
+          SHA-256:   ${SHA256}
+
+          Gatekeeper note:
+          This test package is ad-hoc signed and not notarized by Apple.
+          If macOS blocks the first launch, right-click WattsUp.app -> Open,
+          or run:
+            xattr -dr com.apple.quarantine /Applications/WattsUp.app
+          EOF
+
+          {
+            echo "artifact_name=${ARTIFACT_NAME}"
+            echo "dmg_name=${DMG_NAME}"
+            echo "sha256=${SHA256}"
+            echo "size_human=${SIZE_HUMAN}"
+            echo "size_bytes=${SIZE_BYTES}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload unsigned test DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: .build/artifacts
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Write build summary
+        env:
+          ARTIFACT_NAME: ${{ steps.package.outputs.artifact_name }}
+          DMG_NAME: ${{ steps.package.outputs.dmg_name }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+          SIZE_HUMAN: ${{ steps.package.outputs.size_human }}
+          SIZE_BYTES: ${{ steps.package.outputs.size_bytes }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          {
+            echo "## WattsUp macOS Test Package"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Artifact | \`${ARTIFACT_NAME}\` |"
+            echo "| DMG File | \`${DMG_NAME}\` |"
+            echo "| Size | ${SIZE_HUMAN} (${SIZE_BYTES} bytes) |"
+            echo "| SHA-256 | \`${SHA256}\` |"
+            echo "| Commit | \`${COMMIT_SHA}\` |"
+            echo "| Signing | Ad-hoc signed only (unsigned / not notarized) |"
+            echo ""
+            echo "> **Unsigned test build:** This DMG is ad-hoc signed and not notarized by Apple. If macOS Gatekeeper blocks first launch, right-click **WattsUp.app** -> **Open**, or run \`xattr -dr com.apple.quarantine /Applications/WattsUp.app\`."
+          } >> "$GITHUB_STEP_SUMMARY"

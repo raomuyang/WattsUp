@@ -5,16 +5,74 @@ set -euo pipefail
 APP_NAME="WattsUp"
 VERSION="2.0.0"
 BUNDLE_ID="com.wattsup.app"
+UNSIGNED=false
+OUTPUT_PATH=""
+
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [options]
+
+Options:
+  -o, --output <path>     Write DMG to the specified path
+      --unsigned          Append -unsigned to the default DMG filename
+      --version <ver>     Override bundle/DMG version (default: $VERSION)
+  -h, --help              Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -o|--output)
+            [[ $# -ge 2 ]] || { echo "Error: $1 requires a path argument." >&2; exit 2; }
+            OUTPUT_PATH="$2"
+            shift 2
+            ;;
+        --unsigned)
+            UNSIGNED=true
+            shift
+            ;;
+        --version)
+            [[ $# -ge 2 ]] || { echo "Error: $1 requires a version argument." >&2; exit 2; }
+            VERSION="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Error: unknown option '$1'" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="$PROJECT_DIR/.build/release"
-PACKAGE_DIR="$PROJECT_DIR/.build/package"
-DMG_PATH="$PROJECT_DIR/.build/$APP_NAME-$VERSION.dmg"
+PACKAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/wattsup-package.XXXXXX")"
 
-echo "=== Cleaning package directory ==="
-rm -rf "$PACKAGE_DIR"
-mkdir -p "$PACKAGE_DIR"
+cleanup() {
+    rm -rf "$PACKAGE_DIR"
+}
+trap cleanup EXIT
+
+if [[ -n "$OUTPUT_PATH" ]]; then
+    DMG_PATH="$OUTPUT_PATH"
+elif [[ "$UNSIGNED" == true ]]; then
+    DMG_PATH="$PROJECT_DIR/.build/$APP_NAME-$VERSION-unsigned.dmg"
+else
+    DMG_PATH="$PROJECT_DIR/.build/$APP_NAME-$VERSION.dmg"
+fi
+
+if [[ ! -x "$BUILD_DIR/WattsUp" || ! -x "$BUILD_DIR/wattsup-daemon" ]]; then
+    echo "Error: release binaries not found in $BUILD_DIR. Run ./build.sh first." >&2
+    exit 1
+fi
+
+echo "=== Preparing package staging directory ==="
+mkdir -p "$(dirname "$DMG_PATH")"
 
 echo "=== Creating .app bundle ==="
 APP_BUNDLE="$PACKAGE_DIR/$APP_NAME.app"
@@ -25,7 +83,7 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 cp "$BUILD_DIR/WattsUp" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
 # Copy icon
-if [ -f "$PROJECT_DIR/Resources/AppIcon.icns" ]; then
+if [[ -f "$PROJECT_DIR/Resources/AppIcon.icns" ]]; then
     cp "$PROJECT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 fi
 
@@ -67,6 +125,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 PLIST
 
 cp "$SCRIPT_DIR/manage-daemon.sh" "$APP_BUNDLE/Contents/Resources/manage-daemon.sh"
+codesign --force --sign - "$APP_BUNDLE/Contents/Resources/wattsup-daemon"
 codesign --force --sign - "$APP_BUNDLE"
 
 echo "=== Creating DMG (drag-and-drop) ==="
@@ -80,23 +139,34 @@ cp -R "$APP_BUNDLE" "$DMG_DIR/"
 # Create symlink to /Applications for drag-install
 ln -s /Applications "$DMG_DIR/Applications"
 
-# Create DMG
-hdiutil create \
-    -volname "$APP_NAME" \
-    -srcfolder "$DMG_DIR" \
-    -ov \
-    -format UDZO \
-    "$DMG_PATH"
+# Create DMG (retry briefly if macOS disk arbitration reports Resource busy in headless CI)
+for attempt in 1 2 3; do
+    if hdiutil create \
+        -volname "$APP_NAME" \
+        -srcfolder "$DMG_DIR" \
+        -ov \
+        -format UDZO \
+        "$DMG_PATH"; then
+        break
+    fi
+    if [[ "$attempt" -eq 3 ]]; then
+        echo "Error: hdiutil create failed after 3 attempts." >&2
+        exit 1
+    fi
+    echo "hdiutil create attempt $attempt failed; retrying..." >&2
+    sleep 2
+done
 
 echo ""
 echo "=== Package complete ==="
 echo "DMG: $DMG_PATH"
 echo "Size: $(du -h "$DMG_PATH" | cut -f1)"
+echo "Signing: ad-hoc signed (not Developer ID signed or notarized)"
 echo ""
 echo "To install:"
 echo "  1. Open $DMG_PATH"
 echo "  2. Drag WattsUp.app to Applications"
-echo "  3. Launch WattsUp from Applications"
-echo "  4. In Settings, click 'Install Daemon' to enable background monitoring"
+echo "  3. Launch WattsUp from Applications (if Gatekeeper prompts on an unsigned test build, right-click -> Open or run: xattr -dr com.apple.quarantine /Applications/WattsUp.app)"
+echo "  4. In Settings, click 'Install' under Collector to enable background monitoring"
 echo ""
 echo "The daemon will be installed from within the app with administrator privileges."
