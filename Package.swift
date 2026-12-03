@@ -34,5 +34,6 @@ let package = Package(
             dependencies: ["WattsUpCore"],
             path: "Sources/WattsUpWidget"
         ),
+        .testTarget(name: "WattsUpCoreTests", dependencies: ["WattsUpCore"]),
     ]
 )

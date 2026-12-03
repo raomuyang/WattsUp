@@ -1,0 +1,138 @@
+name: Release macOS DMG
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, Test & Publish Release (macOS arm64)
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Print toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+          uname -m
+
+      - name: Check shell script syntax
+        run: bash -n build.sh scripts/*.sh
+
+      - name: Run Swift tests
+        run: swift test
+
+      - name: Build release binaries
+        run: ./build.sh
+
+      - name: Package and verify macOS DMG
+        id: package
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ASSET_DIR=".build/release-assets"
+          rm -rf "$ASSET_DIR"
+          mkdir -p "$ASSET_DIR"
+
+          VERSION="${TAG#v}"
+          DMG_NAME="WattsUp-${TAG}-macos-arm64.dmg"
+          DMG_PATH="${ASSET_DIR}/${DMG_NAME}"
+          SHA_PATH="${DMG_PATH}.sha256"
+
+          ./scripts/package.sh --unsigned --version "$VERSION" --output "$DMG_PATH"
+          hdiutil verify "$DMG_PATH"
+
+          (
+            cd "$ASSET_DIR"
+            shasum -a 256 "$DMG_NAME" > "${DMG_NAME}.sha256"
+            shasum -a 256 -c "${DMG_NAME}.sha256"
+          )
+
+          SHA256="$(awk '{print $1}' "$SHA_PATH")"
+          SIZE_HUMAN="$(du -h "$DMG_PATH" | awk '{print $1}')"
+          SIZE_BYTES="$(stat -f %z "$DMG_PATH")"
+
+          {
+            echo "tag=${TAG}"
+            echo "dmg_name=${DMG_NAME}"
+            echo "dmg_path=${DMG_PATH}"
+            echo "sha_path=${SHA_PATH}"
+            echo "sha256=${SHA256}"
+            echo "size_human=${SIZE_HUMAN}"
+            echo "size_bytes=${SIZE_BYTES}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.package.outputs.tag }}
+          DMG_NAME: ${{ steps.package.outputs.dmg_name }}
+          DMG_PATH: ${{ steps.package.outputs.dmg_path }}
+          SHA_PATH: ${{ steps.package.outputs.sha_path }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; uploading assets with --clobber..."
+            gh release upload "$TAG" "$DMG_PATH" "$SHA_PATH" --clobber
+          else
+            NOTES="$(cat <<EOF
+          ### macOS (Apple Silicon, macOS 14+)
+
+          - **DMG:** \`${DMG_NAME}\`
+          - **SHA-256:** \`${SHA256}\`
+
+          > **Unsigned build notice:** This release is ad-hoc signed and not notarized by Apple.
+          > If macOS Gatekeeper blocks the first launch, right-click **WattsUp.app** → **Open** (or **System Settings → Privacy & Security → Open Anyway**), or run:
+          > \`\`\`bash
+          > xattr -dr com.apple.quarantine /Applications/WattsUp.app
+          > \`\`\`
+          > After opening WattsUp, go to **Settings → Collector → Install** to enable background power monitoring.
+          EOF
+          )"
+
+            set -- "$TAG" "$DMG_PATH" "$SHA_PATH" \
+              --title "WattsUp ${TAG}" \
+              --notes "$NOTES" \
+              --generate-notes
+            if [[ "$TAG" == *-* ]]; then
+              set -- "$@" --prerelease
+            fi
+
+            gh release create "$@"
+          fi
+
+      - name: Write release summary
+        env:
+          TAG: ${{ steps.package.outputs.tag }}
+          DMG_NAME: ${{ steps.package.outputs.dmg_name }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+          SIZE_HUMAN: ${{ steps.package.outputs.size_human }}
+          SIZE_BYTES: ${{ steps.package.outputs.size_bytes }}
+          REPO: ${{ github.repository }}
+        run: |
+          {
+            echo "## WattsUp Release ${TAG}"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Tag | \`${TAG}\` |"
+            echo "| Asset | \`${DMG_NAME}\` |"
+            echo "| Checksum | \`${DMG_NAME}.sha256\` |"
+            echo "| Size | ${SIZE_HUMAN} (${SIZE_BYTES} bytes) |"
+            echo "| SHA-256 | \`${SHA256}\` |"
+            echo "| Release | https://github.com/${REPO}/releases/tag/${TAG} |"
+          } >> "$GITHUB_STEP_SUMMARY"

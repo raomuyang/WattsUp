@@ -6,16 +6,16 @@ import WattsUpCore
 // MARK: - Sparkline (duplicated from app — widget is a separate target)
 
 struct WidgetSparkline: View {
-    let samples: [PowerSample]
+    let samples: [SamplePoint]
     var height: CGFloat = 30
 
     var body: some View {
         Chart(samples) { sample in
             LineMark(
                 x: .value("t", sample.timestamp),
-                y: .value("W", sample.totalSoCPowerW)
+                y: .value("W", sample.totalW)
             )
-            .interpolationMethod(.monotone)
+            .interpolationMethod(.linear)
             .foregroundStyle(.orange)
             .lineStyle(StrokeStyle(lineWidth: 1.2))
         }
@@ -30,7 +30,7 @@ struct WidgetSparkline: View {
 struct PowerEntry: TimelineEntry {
     let date: Date
     let currentPowerW: Double
-    let recentSamples: [PowerSample]
+    let recentSamples: [SamplePoint]
     let summary1h: EnergySummary?
     let summary24h: EnergySummary?
     let isConnected: Bool
@@ -44,46 +44,56 @@ struct PowerEntry: TimelineEntry {
 // MARK: - Timeline Provider
 
 struct PowerProvider: TimelineProvider {
-    let dataDir: URL = {
-        let path = UserDefaults.standard.string(forKey: "wattsUpDataDir")
-            ?? UserDefaults.standard.string(forKey: "powerMonitorDataDir")
-            ?? "/Library/Application Support/WattsUp"
-        return URL(fileURLWithPath: path, isDirectory: true)
-    }()
+    let store = PowerStore(dataDir: PowerStore.preferredDirectory)
 
     func placeholder(in context: Context) -> PowerEntry {
         .placeholder
     }
 
     func getSnapshot(in context: Context, completion: @escaping (PowerEntry) -> Void) {
-        completion(loadEntry())
+        if context.isPreview { completion(.placeholder); return }
+        DispatchQueue.global(qos: .utility).async { completion(loadEntry()) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PowerEntry>) -> Void) {
-        let entry = loadEntry()
-        // Refresh every 30 seconds (system may throttle)
-        let nextUpdate = Date().addingTimeInterval(30)
-        completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+        DispatchQueue.global(qos: .utility).async {
+            let entry = loadEntry()
+            // WidgetKit controls the actual refresh cadence.
+            completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30))))
+        }
     }
 
     private func loadEntry() -> PowerEntry {
-        let store = PowerStore(dataDir: dataDir)
         let now = Date()
-
-        // Recent samples for sparkline (last 10 minutes)
-        let recent = (try? store.readSamples(from: now.addingTimeInterval(-600), to: now)) ?? []
-        let currentW = recent.last?.totalSoCPowerW ?? 0
-
-        let s1h = try? store.computeSummary(from: now.addingTimeInterval(-3600), to: now)
-        let s24h = try? store.computeSummary(from: now.addingTimeInterval(-86400), to: now)
-
+        let interval = Double(store.configuration().intervalSeconds)
+        let hour = EnergyCalculator.lastHourStart(at: now)
+        let day = now.addingTimeInterval(-86400)
+        let cached = store.readSummary()
+        let recent: [SamplePoint]
+        let oneHour: PowerBucket
+        let oneDay: PowerBucket
+        let end: Date
+        if let cached, abs(now.timeIntervalSince(cached.generated)) <= 150 {
+            recent = cached.sparkline
+            oneHour = cached.lastHour
+            oneDay = cached.lastDay
+            end = cached.generated
+        } else {
+            let margin = EnergyCalculator.gapThreshold(interval: interval)
+            let points = store.readPoints(from: day.addingTimeInterval(-margin), to: now)
+            recent = Array(points.suffix(120))
+            oneHour = EnergyCalculator.aggregate(points.drop(while: { $0.timestamp < hour.addingTimeInterval(-margin) }),
+                                                  interval: interval, from: hour, through: now)
+            oneDay = EnergyCalculator.aggregate(points[...], interval: interval, from: day, through: now)
+            end = now
+        }
+        let latest = store.latestPoints(count: 1, now: now).last
+        let wall = WallPowerModel()
         return PowerEntry(
-            date: now,
-            currentPowerW: currentW,
-            recentSamples: recent,
-            summary1h: s1h,
-            summary24h: s24h,
-            isConnected: !recent.isEmpty
+            date: now, currentPowerW: latest?.totalW ?? 0, recentSamples: recent,
+            summary1h: oneHour.summary(from: EnergyCalculator.lastHourStart(at: end), to: end, wall: wall),
+            summary24h: oneDay.summary(from: end.addingTimeInterval(-86400), to: end, wall: wall),
+            isConnected: EnergyCalculator.fresh(latest?.timestamp, now: now, interval: interval)
         )
     }
 }
@@ -97,6 +107,7 @@ struct WattsUpWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: PowerProvider()) { entry in
             WattsUpWidgetView(entry: entry)
+                .containerBackground(for: .widget) { Rectangle().fill(.background) }
         }
         .configurationDisplayName("WattsUp")
         .description("Apple Silicon power consumption")
@@ -134,7 +145,7 @@ struct WattsUpWidgetView: View {
                 }
             }
 
-            Text("\(entry.currentPowerW, specifier: "%.1f") W")
+            Text(entry.isConnected ? String(format: "%.1f W", entry.currentPowerW) : "— W")
                 .font(.system(size: 28, weight: .semibold, design: .rounded))
                 .monospacedDigit()
 
@@ -155,12 +166,12 @@ struct WattsUpWidgetView: View {
                 HStack {
                     Image(systemName: "bolt.fill")
                         .foregroundStyle(.yellow)
-                    Text("Power")
+                    Text("SoC power")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
-                Text("\(entry.currentPowerW, specifier: "%.1f") W")
+                Text(entry.isConnected ? String(format: "%.1f W", entry.currentPowerW) : "— W")
                     .font(.system(size: 32, weight: .semibold, design: .rounded))
                     .monospacedDigit()
 
